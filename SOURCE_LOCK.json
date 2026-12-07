@@ -155,7 +155,7 @@
     "contract_file": "config/npu_benchmark_v1.json",
     "contract_sha256": "b5fdd64b1eaea44b3f53452bc260cf62de53ca38b1fcd8699bf4f9e358d99c76",
     "documentation_file": "docs/USAGE.md",
-    "documentation_sha256": "125e9be3e503bc675784ffad50b1b9cf314db1615210018de0baee61ba86fe17",
+    "documentation_sha256": "f36d28fa00ab0010670e197b2d732f7483f8950918a654aac6907b65dddde38a",
     "policy": "strict-greedy gate before timing; original main inference.py and both rollback modes use an equal 32-token budget; quantized ordinary and DFlash use the exact same original YAML and resolved artifacts; rollback ordinary remains the scheduler-control baseline; rollback prefill uses block-aligned real-token chunks and rollback verify/accepted+1 commit defaults to two original-GDR chunk calls, with --verify-gdr mtp selecting native MTP and compact FP32 bank selection; separate ordinary/dflash processes; synchronized unprofiled 3+10 baseline; cumulative counters separated from resettable session state; copied-source content identity without VCS metadata; msprof diagnostic only with MSTX disabled by default and explicit opt-in; no CPU fallback; native msprof dynamic CLI single-stage and all-stage diagnostics with one loaded application, independent fresh-state warmups and one acknowledged window per stage; verify collects the first Chunk or unique MTP pass; accept-commit captures the accepted+1 second Chunk pass or MTP bank selection even at zero acceptance; decode-round collects the complete selected route; per-window GDR verify/commit layer counters, MTP state-selection counters when selected, and nonempty operator exports are required; separate raw directories and synchronized timing CSV; no pyACL and no formal latency or strict-greedy accuracy claim from stage diagnostics; ordinary Python and C++ prefill/decode/all windows; C++ DFlash prefill/draft/fused-verify/all windows; native C++ socket barriers and standard-library Python controller; actual graph-call counts checked; no device-performance claim from host fixtures; shared per-stage operator type/task reports grouped by input/output dtype, device/model and original CSV; general OM profiling entry prepares a fresh mode-specific plan from the selected deployment manifest"
   },
   "incremental_om_framework": {
@@ -188,7 +188,7 @@
       },
       {
         "source_file": "docs/USAGE.md",
-        "source_sha256": "125e9be3e503bc675784ffad50b1b9cf314db1615210018de0baee61ba86fe17"
+        "source_sha256": "f36d28fa00ab0010670e197b2d732f7483f8950918a654aac6907b65dddde38a"
       },
       {
         "source_file": "framework/FRAMEWORK_LOCK.json",
