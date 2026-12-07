@@ -45,6 +45,14 @@ if(QWEN35_DFLASH_BUILD_ACL_RUNNER)
     )
   endif()
 
+  include(CMakePushCheckState)
+  include(CheckCXXSymbolExists)
+  cmake_push_check_state(RESET)
+  set(CMAKE_REQUIRED_INCLUDES "${ASCENDCL_INCLUDE_DIR}")
+  set(CMAKE_REQUIRED_LIBRARIES "${ASCENDCL_LIBRARY}")
+  check_cxx_symbol_exists(aclmdlSetExternalWeightAddress "acl/acl.h" QWEN35_ASCENDCL_HAS_EXTERNAL_WEIGHTS)
+  cmake_pop_check_state()
+
   add_executable(qwen35_dflash_acl_runner
     src/matmul_probe.cpp
     src/acl_executor.cpp
@@ -62,6 +70,9 @@ if(QWEN35_DFLASH_BUILD_ACL_RUNNER)
   target_compile_definitions(qwen35_dflash_acl_runner PRIVATE
     QWEN35_DFLASH_RUNNER_VERSION="${PROJECT_VERSION}"
   )
+  if(NOT QWEN35_ASCENDCL_HAS_EXTERNAL_WEIGHTS)
+    target_compile_definitions(qwen35_dflash_acl_runner PRIVATE QWEN35_NO_EXTERNAL_WEIGHTS)
+  endif()
   target_compile_options(qwen35_dflash_acl_runner PRIVATE
     -Wall -Wextra -Wpedantic
   )

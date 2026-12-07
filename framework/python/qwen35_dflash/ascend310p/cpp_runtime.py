@@ -320,6 +320,33 @@ def _validate_mode_report(
         raise RuntimeError(f"C++ {name} repetitions are not token-stable/EOS-stable")
 
 
+def _chunk_graph_counts(abi: Mapping[str, Any], prompt_rows: int) -> tuple[int, int, int]:
+    """Logical graph count and the possible DFlash resident-model range for this prompt."""
+    policy = abi.get("draft_prefill_policy")
+    flags = [abi.get(key, False) for key in (
+        "context_only_prefill", "split_target_prefill_head", "target_prefill128",
+        "target_prefill256", "target_prefill512")]
+    if any(type(flag) is not bool for flag in flags):
+        raise RuntimeError("invalid C++ Prefill graph flags")
+    context, head, m128, m256, m512 = flags
+    if ((context and policy != "static_draft16_64_oms") or (m128 and not (context and head))
+            or (m256 and not m128) or (m512 and not m256)):
+        raise RuntimeError("invalid C++ Prefill graph hierarchy")
+    legacy_context = abi.get("draft_context_rows", 64) == 16 and policy is None
+    count = 4 + (context or legacy_context) + head + m128 + m256 + m512
+    maximum = count - 1 + (policy == "static_draft16_64_oms")
+    minimum = maximum
+    if m128:
+        # An archived ordinary comparison can reuse a DFlash-only batch whose
+        # plan loaded just the gears needed by the whole batch, including this case.
+        pages = (prompt_rows + 63) // 64
+        for width, available in ((8, m512), (4, m256), (2, m128), (1, True)):
+            if available:
+                calls, pages = divmod(pages, width)
+                minimum -= calls == 0
+    return count, minimum, maximum
+
+
 def validate_cpp_runner_report(
     report: Mapping[str, Any],
     *,
@@ -380,22 +407,23 @@ def validate_cpp_runner_report(
         raise RuntimeError("C++ runner Draft prefill policy differs")
     if chunk_abi and reported_policy in ("single_draft16_64_gears", "static_draft16_64_oms") and abi.get("draft_context_gears") != [16, 64]:
         raise RuntimeError("C++ runner Draft dynamic gears differ")
-    extra_context_graph = chunk_abi and reported_rows == 16 and reported_policy is None
-    if low_memory and (
-        not chunk_abi
-        or protocol.get("order") not in (
-            "ordinary then DFlash with model unload between modes", "saved ordinary baseline then DFlash")
-        or protocol.get("max_resident_models") != 3 + extra_context_graph + (reported_policy == "static_draft16_64_oms")
-    ):
+    if low_memory and not chunk_abi:
         raise RuntimeError("C++ runner low-memory protocol differs")
-    abi = report.get("abi", {})
     if chunk_abi:
+        graph_count, minimum, maximum = _chunk_graph_counts(abi, len(prompt_token_ids))
+        if low_memory:
+            order, resident = protocol.get("order"), protocol.get("max_resident_models")
+            if order != "saved ordinary baseline then DFlash" or protocol.get("ordinary_baseline_reused") is not True:
+                minimum = maximum
+            if (order not in ("ordinary then DFlash with model unload between modes", "saved ordinary baseline then DFlash")
+                    or type(resident) is not int or not minimum <= resident <= maximum):
+                raise RuntimeError("C++ runner low-memory protocol differs")
         from .incremental_plan import require_verify_gdr
         try:
             require_verify_gdr({"abi": abi.get("id")}, verify_gdr)
         except ValueError as error:
             raise RuntimeError("C++ runner incremental ABI differs: " + str(error)) from error
-        if abi.get("graph_count") != 4 + extra_context_graph:
+        if abi.get("graph_count") != graph_count:
             raise RuntimeError("C++ runner incremental graph count differs")
     if not chunk_abi and abi.get("input_names") != ["input_ids", "attention_mask"]:
         raise RuntimeError("C++ runner input ABI differs")

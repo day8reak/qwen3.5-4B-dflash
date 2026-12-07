@@ -1,0 +1,19 @@
+[
+  {
+    "op": "TargetDownProjection",
+    "input_desc": [
+      {"name":"x","param_type":"required","format":["ND"],"type":["int8"]},
+      {"name":"weight","param_type":"required","format":["ND"],"type":["int8"]},
+      {"name":"weight_scale","param_type":"required","format":["ND"],"type":["float"]},
+      {"name":"row_scale","param_type":"required","format":["ND"],"type":["float"]}
+    ],
+    "output_desc": [
+      {"name":"y","param_type":"required","format":["ND"],"type":["float16"]}
+    ],
+    "attr": [
+      {"name":"schedule","param_type":"optional","type":"int","default_value":0},
+      {"name":"tile_n","param_type":"optional","type":"int","default_value":128},
+      {"name":"weight_layout","param_type":"optional","type":"int","default_value":0}
+    ]
+  }
+]

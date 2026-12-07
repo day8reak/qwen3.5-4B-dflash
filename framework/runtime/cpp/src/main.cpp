@@ -50,6 +50,8 @@ struct Arguments {
   std::size_t max_draft_tokens = 15;
   std::size_t warmup = 3;
   std::size_t repetitions = 10;
+  std::size_t check_prefill_prefix = 0;
+  std::filesystem::path capture_draft_head;
   bool trace_rounds = false;
   bool low_memory = false;
   std::size_t debug_draft_replay = 0;
@@ -86,6 +88,8 @@ void Usage(std::ostream& stream) {
          << "  --debug-draft-workspace MODE shared (default) or private; debug replay only\n"
          << "  --debug-draft-inputs PATH    reuse a previous replay's inputs directory\n";
   stream << "  --trace-rounds               record chunk proposals, verify and emitted tokens\n";
+  stream << "  --check-prefill-prefix N     after a DFlash batch, compare gears and hash prefix states outside timing\n";
+  stream << "  --capture-draft-head PATH    save post-norm rows and proposal IDs from diagnostic Draft OMs\n";
   stream << "  --profile-stage STAGE       diagnostic prefill/decode (ordinary), prefill/draft/verify (dflash), or all\n"
          << "  --profile-mode MODE         ordinary or dflash; use tools/run_msprof.sh --profile-backend cpp\n"
          << "  --profile-output PATH       new raw msprof directory (controller owned)\n"
@@ -271,6 +275,12 @@ Arguments ParseArguments(int argc, char** argv) {
     }
     if (result.prompt_batch.empty()) throw std::invalid_argument("prompt batch is empty");
   }
+  const auto prefix = ParseInt64(TakeOptional(&values, "check-prefill-prefix", "0"), "check-prefill-prefix");
+  if (prefix < 0 || (prefix > 0 && (result.mode != "dflash" || result.model_kind != "chunk" ||
+      std::none_of(result.prompt_batch.begin(), result.prompt_batch.end(), [&](const auto& item) {
+        return item.tokens.size() >= static_cast<std::size_t>(prefix);
+      })))) throw std::invalid_argument("prefix check needs a DFlash chunk batch with a sufficiently long prompt");
+  result.check_prefill_prefix = static_cast<std::size_t>(prefix);
   result.eos_token_ids = ParseTokenIds(
       TakeOptional(&values, "eos-token-ids", ""), true, "eos-token-ids");
   result.pad_token_id = ParseInt64(
@@ -284,6 +294,11 @@ Arguments ParseArguments(int argc, char** argv) {
   result.warmup = static_cast<std::size_t>(warmup);
   result.repetitions = ParseSize(
       TakeOptional(&values, "repetitions", "10"), "repetitions");
+  result.capture_draft_head = TakeOptional(&values, "capture-draft-head", "");
+  if (!result.capture_draft_head.empty() &&
+      (result.model_kind != "chunk" || result.mode != "dflash" || result.prompt_batch.empty() ||
+       result.warmup != 0 || result.repetitions != 1 || !result.trace_rounds))
+    throw std::invalid_argument("Draft Head capture requires a traced DFlash chunk batch with 0 warmup and 1 repetition");
   const std::int64_t device_id = ParseInt64(
       TakeOptional(&values, "device-id", "0"), "device-id");
   if (device_id < 0) {
@@ -641,6 +656,19 @@ void WriteReport(
     const std::string& error = {}) {
   const bool pass = result.token_id_mismatches == 0 && result.eos_mismatches == 0;
   const bool stable = result.ordinary.repeatable && result.dflash.repeatable;
+  const auto* chunk = dynamic_cast<const qwen35::dflash::ChunkExecutor*>(&executor);
+  const bool context_prefill = chunk && chunk->has_context_only_prefill();
+  const bool split_head = chunk && chunk->has_separate_prefill_head();
+  const bool prefill128 = chunk && chunk->has_target_prefill128();
+  const bool prefill256 = chunk && chunk->has_target_prefill256();
+  const bool prefill512 = chunk && chunk->has_target_prefill512();
+  std::size_t max_resident = 1;
+  if (chunk) {
+    max_resident = (arguments.low_memory || arguments.mode == "dflash" ? 3 : 4)
+        + context_prefill + split_head + prefill128 + prefill256 + prefill512
+        + (chunk->draft_prefill_policy() == "static_draft16_64_oms");
+    if (prefill128 && arguments.mode == "dflash") max_resident = chunk->resident_om_count();
+  }
   double ordinary_decode_ms = 0.0, dflash_decode_ms = 0.0;
   for (const auto& measurement : result.ordinary.measurements)
     ordinary_decode_ms += measurement.decode_ms;
@@ -660,10 +688,15 @@ void WriteReport(
   if (arguments.model_kind == "chunk") {
     output << "\"abi\":{\"id\":\""
            << JsonEscape(dynamic_cast<const qwen35::dflash::ChunkExecutor&>(executor).abi_id())
-           << "\",\"graph_count\":4,\"draft_context_rows\":16"
+           << "\",\"graph_count\":" << (4 + context_prefill + split_head + prefill128 + prefill256 + prefill512) << ",\"draft_context_rows\":16"
            << ",\"draft_context_gears\":[16,64],\"draft_prefill_policy\":\""
            << JsonEscape(dynamic_cast<const qwen35::dflash::ChunkExecutor&>(executor).draft_prefill_policy())
-           << "\",\"om_count\":" << dynamic_cast<const qwen35::dflash::ChunkExecutor&>(executor).om_count()
+           << "\",\"om_count\":" << chunk->om_count()
+           << (context_prefill ? ",\"context_only_prefill\":true" : "")
+           << (split_head ? ",\"split_target_prefill_head\":true" : "")
+           << (prefill128 ? ",\"target_prefill128\":true" : "")
+           << (prefill256 ? ",\"target_prefill256\":true" : "")
+           << (prefill512 ? ",\"target_prefill512\":true" : "")
            << ",\"sequence_length\":";
   } else {
     output << "\"abi\":{\"input_names\":[\"input_ids\",\"attention_mask\"],"
@@ -681,10 +714,7 @@ void WriteReport(
          << "\"dflash_speculation_policy\":\"always_on\","
          << "\"om_io_binding\":\"" << (arguments.model_kind == "chunk" ? "prebound_ping_pong" : "static") << "\","
          << "\"repeatability_policy\":\"observe\","
-         << "\"max_resident_models\":" << (arguments.model_kind == "chunk"
-              ? (arguments.low_memory || arguments.mode == "dflash" ? 3 : 4) +
-                (dynamic_cast<const qwen35::dflash::ChunkExecutor&>(executor).draft_prefill_policy() ==
-                 "static_draft16_64_oms") : 1) << ','
+         << "\"max_resident_models\":" << max_resident << ','
          << "\"synchronization\":\"one aclrtSynchronizeStream after queued H2D, execute, D2H\","
          << "\"model_load_excluded_from_latency\":true,"
          << "\"round_trace_enabled\":" << (arguments.trace_rounds ? "true" : "false") << ","
@@ -807,6 +837,8 @@ bool RunPromptBatch(const Arguments& arguments, qwen35::dflash::GraphExecutor& e
       std::cerr << "[prompt-batch] " << item.id << " FAIL: " << error.what() << '\n';
     }
     records[i].elapsed_ms = elapsed(start);
+    if (arguments.check_prefill_prefix)
+      dynamic_cast<qwen35::dflash::AclChunkExecutor&>(executor).SamplePromptMemory(item.id);
   }
   double unload_ms = 0;
   std::string batch_error;
@@ -912,6 +944,16 @@ bool RunPromptBatch(const Arguments& arguments, qwen35::dflash::GraphExecutor& e
          << "\",\"startup_ms\":{\"acl_and_model_load\":" << load_ms << ",\"mode_switch_unload\":" << unload_ms
          << "},\"cases\":[" << cases.str() << ']';
   if (!batch_error.empty()) report << ",\"error\":\"" << JsonEscape(batch_error) << '"';
+  if (arguments.check_prefill_prefix && ok) {
+    const auto n = arguments.check_prefill_prefix;
+    const auto item = std::find_if(arguments.prompt_batch.begin(), arguments.prompt_batch.end(),
+        [&](const auto& x) { return x.tokens.size() >= n; });
+    std::vector<std::int64_t> prefix(item->tokens.begin(), item->tokens.begin()+n);
+    auto& chunk = dynamic_cast<qwen35::dflash::AclChunkExecutor&>(executor);
+    const auto result = chunk.CheckPrefillPrefix(prefix, arguments.pad_token_id);
+    report << ",\"prefill_check\":{\"prompt\":\"" << JsonEscape(item->id)
+           << "\",\"rows\":" << n << ",\"result\":" << result << '}';
+  }
   report << '}';
   dynamic_cast<qwen35::dflash::AclChunkExecutor&>(executor).Close();
   AtomicWrite(arguments.output, report.str());
@@ -937,10 +979,15 @@ int main(int argc, char** argv) {
     const auto load_start = std::chrono::steady_clock::now();
     std::unique_ptr<qwen35::dflash::GraphExecutor> executor;
     if (arguments.model_kind == "chunk") {
+      std::vector<std::size_t> lengths;
+      for (const auto& item : arguments.prompt_batch) lengths.push_back(item.tokens.size());
+      if (arguments.check_prefill_prefix) lengths.push_back(1);  // An arbitrary diagnostic tail can use M64.
+      if (lengths.empty() && !arguments.prompt_token_ids.empty()) lengths.push_back(arguments.prompt_token_ids.size());
       executor = std::make_unique<qwen35::dflash::AclChunkExecutor>(
           arguments.model, arguments.device_id,
           arguments.low_memory && arguments.mode == "paired" ? "ordinary" : arguments.mode,
-          arguments.debug_draft_workspace != "private");
+          arguments.debug_draft_workspace != "private",
+          qwen35::dflash::AclChunkExecutor::WorkspacePages::kPlanDefault, lengths);
     } else {
       executor = std::make_unique<qwen35::dflash::AclExecutor>(arguments.model, arguments.device_id);
     }
@@ -952,6 +999,8 @@ int main(int argc, char** argv) {
     options.eos_token_ids = arguments.eos_token_ids;
     options.trace_rounds = arguments.trace_rounds;
     if (!arguments.prompt_batch.empty()) {
+      if (!arguments.capture_draft_head.empty())
+        dynamic_cast<qwen35::dflash::AclChunkExecutor&>(*executor).StartDraftHeadCapture(arguments.capture_draft_head);
       return RunPromptBatch(arguments, *executor, options,
           std::chrono::duration<double, std::milli>(load_end - load_start).count()) ? 0 : 1;
     }

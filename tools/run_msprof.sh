@@ -390,7 +390,9 @@ msprof_args=(
 if [[ "$msproftx" == "on" ]]; then
   msprof_args+=("--msproftx=on")
 fi
-msprof_args+=("${extra_msprof_args[@]}")
+if ((${#extra_msprof_args[@]})); then
+  msprof_args+=("${extra_msprof_args[@]}")
+fi
 if [[ -n "$profile_stage" ]]; then
   # The actual child PID and attach command are recorded by the controller.
   msprof_args=("--dynamic=on" "${msprof_args[@]}")
@@ -628,7 +630,19 @@ for selected, capture, handshake in zip(stages, reports, controls):
     if backend == "cpp":
         graph = "draft" if selected == "draft" else "target_" + selected
         graph_count = (report["prompt_tokens"] + 63) // 64 if selected == "prefill" else 1
-        if capture.get("captured_graph_calls") != {graph: graph_count} or report.get("runtime") != "AscendCL":
+        calls = capture.get("captured_graph_calls", {})
+        expected_graphs = {graph: graph_count}
+        if selected == "prefill" and capture.get("split_target_prefill_head") is True:
+            expected_graphs = {"target_prefill_head": 1}
+            pages = graph_count
+            for name, width in (("target_prefill512", 8), ("target_prefill256", 4), ("target_prefill128", 2)):
+                if name in calls:
+                    count, pages = divmod(pages, width)
+                    if count:
+                        expected_graphs[name] = count
+            if pages:
+                expected_graphs[graph] = pages
+        if calls != expected_graphs or report.get("runtime") != "AscendCL":
             raise SystemExit(f"{selected}: captured OM calls do not match the window")
         # The fused graph includes both GDR passes; no Python layer counters.
         gdr_calls = {"verify": None, "commit": None}

@@ -1,0 +1,25 @@
+{
+  "soc": "Ascend310P3",
+  "toolkit": "9.0.0",
+  "source_commit": "8f06ff19461dc776e68561cc648c8cd946d4110b",
+  "plan_sha256": "07a7503501ba294a90c300b920376b667f163c699d4a91bcc1397abd2b3ef03b",
+  "batch_sha256": "b5d7244b1258938ee9b3a3ede63dbf2731d30f0a845f8a3a417bd4da4e24541d",
+  "expected_outputs_sha256": "98981fcb6c29a5aa6a09babfd69d8d077a2251ed5d1e1180aadee1ef9fb4f769",
+  "prefix_897_sha256": "5518f1fbcf394e57a2f4bf418c5cb0d476b5d90a76ec40e5b27a9c539c26f493",
+  "embedding_sha256": "c78988d979f52a340f39cd69edd8e4b0a80218a5fa8d95b6158bfce4a3de2a34",
+  "draft_sources_sha256": {
+    "16": "cb65f3dcade60ef560a464dd4c2977597abdfd30003a7280723f0bab8c908941",
+    "64": "43775222c2894222695693f4aeccca7b7c25b06076f48fe8ac1046209f92d7ee"
+  },
+  "graphs": {
+    "draft": "bdf06d94fc0aba208ca258d6097497e1a7e5927993285bfc5609839cf95c8c62",
+    "draft_static64": "b2212fe92e38853c533fa8958184c238d43960a6238636edd1c033134059f633",
+    "draft_context64": "e6c9cad326b789bd1c425bd5c14f6c0732fa2b7e3f902d52353f967c25665f30",
+    "target_prefill": "9cf3adb23ecac7449ace87b21de3bb25efff15cd111428ec98a135b3e8e46bd9",
+    "target_prefill128": "9ce44cc84f4195234200333042ec58743b7baf10f1b563f969b6c7264ba783a3",
+    "target_prefill256": "8f8f6abd5183fe7fae77f906c6db5caa60e4a282811954cd15f7f754b2f87d61",
+    "target_prefill512": "532f995e1c52f2757ecd65fb0f056fcf9875ab0cf6b4e65cd31b785c1968f4d0",
+    "target_prefill_head": "fec30282b172eeb27f5cbca07fb082e08a03c1a225060b861410a3896b98515f",
+    "target_verify": "701ec115879a35c9998b7cc44966d8a129d4ea26c4b623869df850a1bf9f306b"
+  }
+}
