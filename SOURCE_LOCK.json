@@ -164,7 +164,7 @@
     "files": [
       {
         "source_file": "README.md",
-        "source_sha256": "584a50e8d0903591e3e7c9ae4049e44a1acb20d737f2fbd2e78ae6c02be692fc"
+        "source_sha256": "4f9d5f242d7c597847af6922c2da6eb76f0cd1f26a47ae82a3b8e2362ad839c6"
       },
       {
         "source_file": "config/gdr_chunk_air_om_factory.example.json",
@@ -196,7 +196,7 @@
       },
       {
         "source_file": "framework/custom_ops/ascend310p3/release.json",
-        "source_sha256": "ab335551207f35e53d87543d79d6e35e71c5e52020881c27d4b494de8ad1a596"
+        "source_sha256": "5d9684e635d94646d089433521960d9e7f8215a09f6e9bff24aa3fe214b501e3"
       },
       {
         "source_file": "framework/abi/closed-runtime-baseline-v1.json",
