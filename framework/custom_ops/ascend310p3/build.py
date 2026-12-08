@@ -154,7 +154,7 @@ def descriptor(out, cann):
     return path
 
 
-def build(out, verify):
+def build(out, verify, ordinary_baseline=None):
     cann = Path(os.environ["CANN_ROOT"]).resolve(strict=True)
     model_python = os.environ.get("MODEL_PYTHON", sys.executable)
     for name in ("TARGET_DIR", "DRAFT_W8A16_DIR", "RECEIVER_AIR_MANIFEST"):
@@ -205,7 +205,7 @@ def build(out, verify):
         batch = out / "prompts.txt"
         subprocess.run([model_python, "-B", HERE / "cold_draft.py", "--prompt-batch", batch], check=True)
         state = {}
-        verify_plan(runner, plan, batch, out, env, state)
+        verify_plan(runner, plan, batch, out, env, state, ordinary_baseline)
         (out / "verification.json").write_text(json.dumps(state, indent=2))
         print("VERIFIED_310P3", out / "verification.json", flush=True)
 
@@ -214,7 +214,16 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("out", type=Path, help="new or empty build directory")
     p.add_argument("--verify", action="store_true", help="also verify the frozen 20-prompt protocol")
+    p.add_argument(
+        "--ordinary-baseline",
+        type=Path,
+        metavar="RUNNER_INDEX",
+        help="read the ordinary timings from a saved batch during verification",
+    )
     args = p.parse_args()
+    if args.ordinary_baseline and not args.verify:
+        p.error("--ordinary-baseline requires --verify")
+    baseline = args.ordinary_baseline.resolve(strict=True) if args.ordinary_baseline else None
     with tempfile.TemporaryDirectory(prefix="q35-", dir="/tmp") as scratch:
         os.environ.update(TMPDIR=scratch, TMP=scratch, TEMP=scratch)
-        build(args.out.resolve(), args.verify)
+        build(args.out.resolve(), args.verify, baseline)

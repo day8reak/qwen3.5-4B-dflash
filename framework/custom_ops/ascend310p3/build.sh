@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -eo pipefail
 if [[ $# -eq 0 || $1 == -h || $1 == --help ]]; then
-    echo 'Usage: bash build.sh OUTPUT_DIR [--verify]'
+    echo 'Usage: bash build.sh OUTPUT_DIR [--verify [--ordinary-baseline RUNNER_INDEX]]'
     echo 'Set TARGET_DIR, DRAFT_W8A16_DIR and RECEIVER_AIR_MANIFEST. MODEL_PYTHON uses CPU PyTorch. DFLASH_PYTHON builds the CANN packages.'
     [[ $# -gt 0 ]] && exit 0
     exit 2

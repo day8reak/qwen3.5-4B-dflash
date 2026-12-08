@@ -29,6 +29,22 @@ bash framework/custom_ops/ascend310p3/build.sh /path/to/new-build --verify
 
 `BUILT_310P3` 给出新计划路径。计划使用本次编译的九张 OM，并按内容指纹绑定外置权重。运行时请保留构建目录以及 receiver 模型包。`--verify` 会从仓库的 20 题和 Target tokenizer 重新生成输入，在设备 0 核对 60 次输出、停止原因、完整轨迹和 897-token 前缀，并检查实际上传的 Prefill 共享权重不超过已测的 4,365,868,430 字节。只做构建时可省略该参数。
 
+### 与性能基线比较
+
+验收目录的 `RESULTS.md` 按全部、短题、长题和逐题列出正式测量。`verification.json` 保存同一份统计、原始计数和时长总和。Generation tok/s 用输出 token 总数除以 Prefill 与 Decode 的总秒数。接受率按总接受数除以总提议数，每轮产出只计推测轮实际发出的 token。每个 OM 同时报告调用数、平均 ms/call 和摊到每次生成的累计毫秒数。
+
+用 `--ordinary-baseline` 指定已实测的 ordinary 批次索引及其同目录下的 `.cases/` 案例。脚本按题目 ID 匹配输入 token、设备、ABI、EOS、生成上限、预热和重复次数，读取历史普通解码耗时，并记录来源指纹。Decode 加速比是同组 ordinary Decode 总时长除以 DFlash Decode 总时长。默认运行仅显示 DFlash 实测值。
+
+```bash
+bash framework/custom_ops/ascend310p3/build.sh "$NEW_BUILD" --verify --ordinary-baseline "$ORDINARY_INDEX"
+```
+
+已有验收的 `combined.json`、`combined.json.cases/` 和 `combined.log` 可以直接重新生成对照表。下面的命令只读报告，使用 Python 3.10 或以上版本。
+
+```bash
+python3 -B framework/custom_ops/ascend310p3/verify.py "$VERIFIED_DIR" --report-only --ordinary-baseline "$ORDINARY_INDEX"
+```
+
 ## 复验已归档的组合方案
 
 下列 `verify.sh` 命令需要服务器现有的 `draft-head-down-aGuoSJ` 归档及其引用的模型资产。Draft 从 C16/C64 的 W8A8 中间 AIR 重建投影与复排，权重打包和 16 个候选的精确打分均使用同一张 FP16 embedding 表。Target 使用已存 AIR、外置权重与 CANN 算子包。使用 CANN 9.0.0 的 `set_env.sh`、CMake、C++17 及含 NumPy、protobuf 的 Python。默认 Python 为模型工作区的 `envs/gate310p/bin/python`，可用 `DFLASH_PYTHON` 指定等价环境，`CANN_ROOT` 指定工具链。

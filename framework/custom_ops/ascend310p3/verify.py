@@ -4,7 +4,6 @@ import argparse
 import fcntl
 import hashlib
 import json
-import math
 import os
 from pathlib import Path
 import re
@@ -14,6 +13,7 @@ import tempfile
 import traceback
 
 from assets import HERE, LOCK, bindings, canonical, checked, read, require, sha
+from metrics import markdown, summarize_groups
 
 
 def pinned_plan(ref):
@@ -58,7 +58,7 @@ def shared_pool(plan, log):
     return size
 
 
-def summarize(index_path, digest, log):
+def summarize(index_path, digest, log, ordinary_baseline=None):
     index = read(index_path)
     require(
         index["status"] in ("PASS", "PASS_WITH_OBSERVATIONS")
@@ -74,11 +74,10 @@ def summarize(index_path, digest, log):
         "897-token prefix state or gear order differs",
     )
     h = hashlib.sha256()
-    seen, timings = set(), []
+    reports = {}
     for item in index["cases"]:
         name = item["id"]
-        require(name not in seen and re.fullmatch(r"[A-Za-z0-9_-]+", name), "unexpected case ID")
-        seen.add(name)
+        require(name not in reports and re.fullmatch(r"[A-Za-z0-9_-]+", name), "unexpected case ID")
         path = Path(str(index_path) + ".cases") / (name + ".json")
         r = read(path)
         require(
@@ -96,14 +95,8 @@ def summarize(index_path, digest, log):
         require(len(ms) == 3, "missing repetitions for " + name)
         outputs = [[m["generated_token_ids"], m["stop_reason"], m["rounds"]] for m in ms]
         h.update(canonical([name, r["prompt_token_ids"], outputs]) + b"\n")
-        for m in ms:
-            lat = m["latency_ms"]
-            require(
-                all(math.isfinite(lat[k]) and lat[k] > 0 for k in ("model_total", "prefill", "decode")),
-                "invalid request timing for " + name,
-            )
-            timings.append((name, len(m["generated_token_ids"]), lat))
-    require(len(seen) == 20 and len(timings) == 60, "incomplete 20-prompt run")
+        reports[name] = r
+    require(len(reports) == 20, "incomplete 20-prompt run")
     text = log.read_text()
     end = re.search(
         r"cleanup_end released_models=9 allocated_device_bytes=(\d+) freed_device_bytes=(\d+) errors=0", text
@@ -117,22 +110,14 @@ def summarize(index_path, digest, log):
         return int(value)
 
     memory = free("before_models", "all") - free("after_load_and_io", "target_verify")
-    summary = dict(outputs_sha256=h.hexdigest(), ready_hbm_mib=memory / 2**20, groups={})
-    for group in ("all", "short", "long"):
-        rows = [v for v in timings if group == "all" or v[0].startswith("long_") == (group == "long")]
-        times = sorted(v[2]["model_total"] for v in rows)
-        summary["groups"][group] = s = dict(
-            tok_s=1000 * sum(v[1] for v in rows) / sum(times),
-            p95_ms=times[math.ceil(0.95 * len(times)) - 1],
-            prefill_ms=sum(v[2]["prefill"] for v in rows) / len(rows),
-        )
-        print(
-            f"RESULT combined {group} {s['tok_s']:.3f} tok/s, P95 {s['p95_ms']:.2f} ms, Prefill {s['prefill_ms']:.2f} ms"
-        )
-    return summary
+    return dict(
+        outputs_sha256=h.hexdigest(),
+        ready_hbm_mib=memory / 2**20,
+        **summarize_groups(reports, ordinary_baseline),
+    )
 
 
-def verify(archive, out, state, rebuild_models, reuse=None):
+def verify(archive, out, state, rebuild_models, reuse=None, ordinary_baseline=None):
     trial, env = bindings(archive)
     plan = pinned_plan(trial["plans"]["combined"])
     cmd = read(checked(trial["captures"]["combined"]["command"]))
@@ -149,7 +134,7 @@ def verify(archive, out, state, rebuild_models, reuse=None):
 
         plan = rebuild(trial, plan, air, out, env, reuse)
     runner = build_runner(out, env)
-    verify_plan(runner, plan, batch, out, env, state)
+    verify_plan(runner, plan, batch, out, env, state, ordinary_baseline)
 
 
 def build_runner(out, env):
@@ -176,7 +161,7 @@ def build_runner(out, env):
     return build / "qwen35_dflash_acl_runner"
 
 
-def verify_plan(runner, plan, batch, out, env, state):
+def verify_plan(runner, plan, batch, out, env, state, ordinary_baseline=None):
     state["runner_sha256"] = sha(runner)
     idx = out / "combined.json"
     log = out / "combined.log"
@@ -220,12 +205,20 @@ def verify_plan(runner, plan, batch, out, env, state):
     with log.open("x") as f:
         rc = subprocess.run(argv, cwd=out, env=env, stdout=f, stderr=subprocess.STDOUT).returncode
     require(rc == 0, f"runner exited {rc}; see {log}")
-    result = state["combined"] = summarize(idx, digest, log)
+    result = state["combined"] = summarize(idx, digest, log, ordinary_baseline)
     result.update(plan=str(plan), plan_sha256=digest, shared_prefill_bytes=shared_pool(plan, log.read_text()))
     require(
         result["outputs_sha256"] == LOCK["expected_outputs_sha256"],
         f"token, stop or round trace digest differs: {result['outputs_sha256']}",
     )
+    for group, s in result["groups"].items():
+        print(
+            f"RESULT combined {group} {s['tok_s']:.3f} tok/s, P95 {s['p95_ms']:.2f} ms, "
+            f"Prefill {s['prefill_ms']:.2f} ms, Decode {s['decode_ms']:.2f} ms"
+        )
+    metrics_path = out / "RESULTS.md"
+    metrics_path.write_text(markdown(result), encoding="utf-8")
+    print("METRICS", metrics_path, flush=True)
     print(
         f"CHECK combined tokens/stops 60/60, full traces 60/60, prefix 897 PASS, "
         f"shared weights {result['shared_prefill_bytes']} bytes, ready HBM {result['ready_hbm_mib']:.2f} MiB"
@@ -234,13 +227,34 @@ def verify_plan(runner, plan, batch, out, env, state):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("archive", type=Path)
+    ap.add_argument(
+        "archive", type=Path, help="combined trial archive, or a verification directory with --report-only"
+    )
+    ap.add_argument("--report-only", action="store_true", help="print metrics from saved device results")
+    ap.add_argument(
+        "--ordinary-baseline",
+        type=Path,
+        metavar="RUNNER_INDEX",
+        help="compare with the measured ordinary arm in this saved runner-batch.json",
+    )
     ap.add_argument("--rebuild", action="store_true", help="build the selected packages and four final OMs")
     ap.add_argument(
         "--reuse-packages", type=Path, metavar="PRIOR_RUN", help="rebuild OMs using verified prior packages"
     )
     args = ap.parse_args()
     archive = args.archive.resolve(strict=True)
+    baseline = args.ordinary_baseline.resolve(strict=True) if args.ordinary_baseline else None
+    if args.report_only:
+        if args.rebuild or args.reuse_packages:
+            ap.error("--report-only cannot be used with a build option")
+        index = archive / "combined.json"
+        summary = summarize(index, read(index)["model_sha256"], archive / "combined.log", baseline)
+        require(
+            summary["outputs_sha256"] == LOCK["expected_outputs_sha256"],
+            "different release outputs or traces",
+        )
+        print(markdown(summary), end="")
+        raise SystemExit(0)
     out = Path(tempfile.mkdtemp(prefix="best310p3-", dir=archive.parent))
     reuse = args.reuse_packages.resolve(strict=True) if args.reuse_packages else None
     state = dict(
@@ -265,7 +279,7 @@ if __name__ == "__main__":
                 )
                 (out / "cache").mkdir()
                 (out / "cann-log").mkdir()
-                verify(archive, out, state, state["rebuilt"], reuse)
+                verify(archive, out, state, state["rebuilt"], reuse, baseline)
         state["status"] = "VERIFIED_310P3"
     except Exception as exc:
         state["error"] = str(exc)

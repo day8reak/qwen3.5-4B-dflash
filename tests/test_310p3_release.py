@@ -79,9 +79,12 @@ def test_external_names_share_data_and_keep_distinct_same_basename(tmp_path):
         compiled_weights(tmp_path, declared)
 
 
-def test_frozen_oracle_detects_rejected_proposals_even_with_same_output(tmp_path, monkeypatch):
-    idx = tmp_path / "batch.json"
-    cases = tmp_path / "batch.json.cases"
+def test_frozen_oracle_detects_rejected_proposals_even_with_same_output(tmp_path, monkeypatch, capsys):
+    import runpy
+    import verify
+
+    idx = tmp_path / "combined.json"
+    cases = tmp_path / "combined.json.cases"
     cases.mkdir()
     probe = {"rows": 897, "result": {"sha256": {}}}
     monkeypatch.setitem(LOCK, "prefix_897_sha256", hashlib.sha256(canonical(probe)).hexdigest())
@@ -92,10 +95,15 @@ def test_frozen_oracle_detects_rejected_proposals_even_with_same_output(tmp_path
         f = cases / (name + ".json")
         rows.append(dict(id=name, report=str(f)))
         m = dict(
-            generated_token_ids=[3],
+            generated_token_ids=[2, 3],
             stop_reason="eos",
-            rounds=[dict(proposed_token_ids=[5])],
+            rounds=[
+                dict(proposed_token_ids=[], accepted_draft_token_ids=[], emitted_token_ids=[2]),
+                dict(proposed_token_ids=[5], accepted_draft_token_ids=[], emitted_token_ids=[3]),
+            ],
+            counters=dict(drafted_tokens=1, accepted_draft_tokens=0),
             latency_ms=dict(model_total=30, prefill=10, decode=20),
+            stage_ms=dict(target_prefill=[10], draft=[4], target_verify=[16]),
         )
         f.write_text(
             json.dumps(
@@ -110,7 +118,7 @@ def test_frozen_oracle_detects_rejected_proposals_even_with_same_output(tmp_path
                 )
             )
         )
-        expected.update(canonical([name, [1], [[[3], "eos", m["rounds"]]] * 3]) + b"\n")
+        expected.update(canonical([name, [1], [[[2, 3], "eos", m["rounds"]]] * 3]) + b"\n")
 
     def index(fake):
         idx.write_text(
@@ -128,7 +136,7 @@ def test_frozen_oracle_detects_rejected_proposals_even_with_same_output(tmp_path
             )
         )
 
-    log = tmp_path / "runner.log"
+    log = tmp_path / "combined.log"
     log.write_text(
         "cleanup_end released_models=9 allocated_device_bytes=42 freed_device_bytes=42 errors=0\n"
         "device-memory phase=before_models graph=all pool=HBM query_status=0 free_bytes=100\n"
@@ -139,9 +147,18 @@ def test_frozen_oracle_detects_rejected_proposals_even_with_same_output(tmp_path
         summarize(idx, "om", log)
     index(False)
     assert summarize(idx, "om", log)["outputs_sha256"] == expected.hexdigest()
+    monkeypatch.setitem(LOCK, "expected_outputs_sha256", expected.hexdigest())
+    with monkeypatch.context() as scoped:
+        scoped.setattr(sys, "argv", [verify.__file__, str(tmp_path), "--report-only"])
+        scoped.setattr(
+            verify.subprocess, "run", lambda *a, **k: pytest.fail("offline reporting ran a process")
+        )
+        with pytest.raises(SystemExit) as done:
+            runpy.run_path(verify.__file__, run_name="__main__")
+        assert done.value.code == 0 and "Generation tok/s" in capsys.readouterr().out
     f = Path(rows[-1]["report"])
     r = json.loads(f.read_text())
-    r["dflash"]["measurements"][0]["rounds"][0]["proposed_token_ids"] = [6]
+    r["dflash"]["measurements"][0]["rounds"][1]["proposed_token_ids"] = [6]
     f.write_text(json.dumps(r))
     assert summarize(idx, "om", log)["outputs_sha256"] != expected.hexdigest()
 
@@ -187,8 +204,11 @@ def test_single_plan_uses_frozen_output_oracle(tmp_path, monkeypatch, rebuild_mo
 
     monkeypatch.setattr(verify.subprocess, "run", run)
     digest = LOCK["expected_outputs_sha256"] if matches else "wrong"
-    monkeypatch.setattr(verify, "summarize", lambda *a: {"outputs_sha256": digest, "ready_hbm_mib": 12})
+    monkeypatch.setattr(
+        verify, "summarize", lambda *a: {"outputs_sha256": digest, "ready_hbm_mib": 12, "groups": {}}
+    )
     monkeypatch.setattr(verify, "shared_pool", lambda *a: 42)
+    monkeypatch.setattr(verify, "markdown", lambda result: "metrics")
     state = {}
     if matches:
         verify.verify(tmp_path, tmp_path, state, rebuild_models)
