@@ -66,8 +66,8 @@ def pairs(graph):
     return found
 
 
-def custom_nodes(cls, branch, rows, packed_file, prefix, *, activation_tile=None):
-    width = 256 if rows == 64 else 128
+def custom_nodes(cls, branch, rows, packed_file, prefix, *, activation_tile=None, m64_width=256):
+    width = m64_width if rows == 64 else 128
     nodes = []
 
     def const(stem, value):
@@ -135,7 +135,7 @@ def custom_nodes(cls, branch, rows, packed_file, prefix, *, activation_tile=None
     return nodes, n.name
 
 
-def fuse(model, abi, panels):
+def fuse(model, abi, panels, *, m64_width=256):
     (graph,) = model.graph
     original = list(graph.op)
     table = {n.name: n for n in original}
@@ -152,7 +152,7 @@ def fuse(model, abi, panels):
     next_id = max(n.id for n in original) + 1
     for i, branch in sorted(branches.items()):
         prefix = f"target_mlp_l{i}"
-        new, name = custom_nodes(type(net), branch, rows, panels[str(i)]["path"], prefix)
+        new, name = custom_nodes(type(net), branch, rows, panels[str(i)]["path"], prefix, m64_width=m64_width)
         for n in new:
             require(n.name not in table, "new Gate/Up node name collision: " + n.name)
             n.id = next_id

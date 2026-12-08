@@ -6,7 +6,7 @@
 |---|---|
 | Draft | 五层 W8A16 body，C16/C64 独立提议 OM，C64 context-only。六类投影的相同源码共用一份。 |
 | Draft Head | 15 行补齐到 M16，按输出通道量化权重，使用四段 native B 布局。全词表 W8A8 取 Top‑16，读取原 FP16 embedding 对候选做 FP32 累加，分数舍入 FP16，并列取较小 token ID。 |
-| Target Prefill | 64 行一页，M64/M128/M256/M512 同时驻留，外置权重按 SHA‑256 复用。Gate/Up 采用 Panel、Quad 和 Stream。M128 Down 使用 64 行 × 32 列分块，M512 使用 32 行 × 64 列分块。 |
+| Target Prefill | 64 行一页，M64/M128/M256/M512 同时驻留。Gate/Up 采用 Panel、Quad 和 Stream，四档共用同一组 128 列分块的 INT8 权重，外置权重按 SHA‑256 复用。M128 Down 使用 64 行 × 32 列分块，M512 使用 32 行 × 64 列分块。 |
 | 运行时 | 独立 Prefill Head，16 行 Chunk Verify/commit，九张 OM 共享串行工作区。 |
 
 ## 从独立模型输入构建
@@ -27,7 +27,7 @@ bash framework/custom_ops/ascend310p3/build.sh /path/to/new-build --verify
 
 `MODEL_PYTHON` 使用 CPU PyTorch、NumPy、protobuf、safetensors 和 transformers。`DFLASH_PYTHON` 需要 CANN 的 Python 构建依赖、NumPy、protobuf，以及 `protoc` 或 `grpcio-tools`。CANN 环境需提供 ATC、msopgen、CMake 和 C++17 编译器。构建从当前 `ASCEND_CUSTOM_OPP_PATH` 选取 DynamicQuant、CacheUpdate 和量化矩阵乘包，再从 receiver 的公开接口清单定位七输入 GDR 和 ADN。迁移基础算子安装目录时，可设置 `DFLASH_TARGET_OPP_PATH` 为这五个匹配的包根目录，以冒号分隔。
 
-`BUILT_310P3` 给出新计划路径。计划使用本次编译的九张 OM，并按内容指纹绑定外置权重。运行时请保留构建目录以及 receiver 模型包。`--verify` 会从仓库的 20 题和 Target tokenizer 重新生成输入，在设备 0 核对 60 次输出、停止原因、完整轨迹和 897-token 前缀。只做构建时可省略该参数。
+`BUILT_310P3` 给出新计划路径。计划使用本次编译的九张 OM，并按内容指纹绑定外置权重。运行时请保留构建目录以及 receiver 模型包。`--verify` 会从仓库的 20 题和 Target tokenizer 重新生成输入，在设备 0 核对 60 次输出、停止原因、完整轨迹和 897-token 前缀，并检查实际上传的 Prefill 共享权重不超过已测的 4,365,868,430 字节。只做构建时可省略该参数。
 
 ## 复验已归档的组合方案
 

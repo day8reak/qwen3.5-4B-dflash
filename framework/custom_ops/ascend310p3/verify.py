@@ -53,6 +53,8 @@ def shared_pool(plan, log):
         and max(int(r[4]) for r in rows) == len(payloads),
         "shared Prefill uploads differ from the plan",
     )
+    limit = LOCK["max_shared_prefill_bytes"]
+    require(size <= limit, f"shared Prefill weights {size:,} bytes exceed the verified {limit:,} bytes")
     return size
 
 

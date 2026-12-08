@@ -32,7 +32,7 @@ def test_joint_project_has_six_complete_units_per_gear(tmp_path):
     ).read_bytes()
 
 
-def test_four_gears_charge_shared_bytes_once(tmp_path):
+def test_four_gears_charge_shared_bytes_once(tmp_path, monkeypatch):
     plan = tmp_path / "model.plan"
     roles = ["target_prefill", "target_prefill128", "target_prefill256", "target_prefill512"]
     plan.write_text("".join(f'graph {g} model om\nW "table" "file" hash 100\nend\n' for g in roles))
@@ -44,6 +44,9 @@ def test_four_gears_charge_shared_bytes_once(tmp_path):
     assert shared_pool(plan, "\n".join(rows)) == 100
     with pytest.raises(ValueError, match="shared Prefill uploads"):
         shared_pool(plan, "\n".join(rows).replace("new_bytes=0", "new_bytes=100", 1))
+    monkeypatch.setitem(LOCK, "max_shared_prefill_bytes", 99)
+    with pytest.raises(ValueError, match="exceed the verified 99 bytes"):
+        shared_pool(plan, "\n".join(rows))
 
 
 def test_draft_tiling_can_append_and_stale_packages_are_rebuilt(tmp_path):

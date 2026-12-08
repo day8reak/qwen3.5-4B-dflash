@@ -33,8 +33,50 @@ def test_fresh_gate_up_panels_match_logical_matrix(tmp_path, monkeypatch):
         )
         tables[name] = {"weight": name}
     monkeypatch.setattr(builder, "pairs", lambda graph: {0: tables})
-    panels = builder.export_gate_panels(SimpleNamespace(op=nodes), tmp_path / "panels", width)
+    graph = SimpleNamespace(op=nodes)
+    panels = builder.export_gate_panels(graph, tmp_path / "panels", width)
     assert Path(panels["0"]["path"]).read_bytes() == b"".join(expected)
+    assert builder.export_gate_panels(graph, tmp_path / "panels", width, panels) is panels
+    with (tmp_path / "gate").open("r+b") as changed:
+        first = changed.read(1)[0]
+        changed.seek(0)
+        changed.write(bytes([first ^ 1]))
+    with pytest.raises(ValueError, match="Gate/Up differ at layer 0"):
+        builder.export_gate_panels(graph, tmp_path / "panels", width, panels)
+
+
+def test_cold_m64_and_wide_graphs_use_the_same_n128_panels(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    model = Mock()
+    model.graph = [object()]
+    model.SerializeToString.return_value = b"graph"
+    abi = {"inputs": []}
+    roles = ("target_verify", "target_prefill_head", "target_prefill")
+    monkeypatch.setattr(builder, "target_sources", lambda *args: ((role, model, abi) for role in roles))
+    panels = {"0": {"path": "shared"}}
+    packed = Mock(return_value=panels)
+    fused = Mock(return_value={"0": {"fused": "mlp"}})
+    monkeypatch.setattr(builder, "export_gate_panels", packed)
+    monkeypatch.setattr(builder, "fuse", fused)
+
+    def wide(graph, inputs, layers, weights, *, pages):
+        assert weights is panels
+        return abi, {
+            **dict.fromkeys(("TargetGateUpPanel", "TargetGateUpQuad", "TargetGateUpStream"), 32),
+            "ChunkGatedDeltaRule": 24 * pages,
+            "CacheUpdate": 16 * pages,
+        }
+
+    monkeypatch.setattr(builder, "widen", wide)
+    monkeypatch.setattr(builder, "apply_down", lambda *args: None)
+    builder.target_graphs(SimpleNamespace(FromString=lambda buf: model), {}, tmp_path, tmp_path)
+    assert [c.args[1:] for c in packed.call_args_list] == [
+        (tmp_path / "panels128", 128, None),
+        (tmp_path / "panels128", 128, panels),
+    ]
+    assert len(fused.call_args_list) == 2
+    assert all(c.args[2] is panels and c.kwargs == {"m64_width": 128} for c in fused.call_args_list)
 
 
 def test_build_without_run_archives(tmp_path, monkeypatch):

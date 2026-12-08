@@ -24,39 +24,44 @@ from verify import build_runner, verify_plan
 PREFILL = {64: "target_prefill", **{m: f"target_prefill{m}" for m in (128, 256, 512)}}
 
 
-def export_gate_panels(graph, folder, width):
+def export_gate_panels(graph, folder, width, panels=None):
     """The receiver supplies K32-major B tiles. Group N tiles for one output panel at a time."""
     nodes = {n.name: n for n in graph.op}
-    folder.mkdir()
-    panels = {}
+    if panels is None:
+        folder.mkdir()
+        panels = {}
     for i, entry in pairs(graph).items():
+        weights = [file_path(nodes[entry[name]["weight"]]) for name in ("gate", "up")]
+        signature = (width, *(sha(src) for src in weights))
+        if str(i) in panels:
+            require(
+                panels[str(i)]["signature"] == signature, f"Prefill and Verify Gate/Up differ at layer {i}"
+            )
+            continue
         path = folder / f"gate_up_{i}.i8"
         with path.open("xb") as f:
-            for name in ("gate", "up"):
-                src = file_path(nodes[entry[name]["weight"]])
+            for src in weights:
                 data = np.memmap(src, np.int8, "r", shape=(K // 32, N // width, width // 16, 16, 32))
-                data.transpose(1, 0, 2, 3, 4).tofile(f)
-        panels[str(i)] = {"path": str(path)}
+                data.transpose(1, 0, 2, 3, 4).copy().tofile(f)
+        panels[str(i)] = {"path": str(path), "signature": signature}
     return panels
 
 
 def target_graphs(cls, manifest, root, air):
     result = {}
+    panels = None
     for role, model, abi in target_sources(cls, manifest, root, air):
         if role in ("target_prefill", "target_verify"):
-            width = 256 if role == "target_prefill" else 128
-            panels = export_gate_panels(model.graph[0], air / f"panels{width}", width)
-            layers = fuse(model, abi, panels)
+            panels = export_gate_panels(model.graph[0], air / "panels128", 128, panels)
+            layers = fuse(model, abi, panels, m64_width=128)
             if role == "target_prefill":
                 body_layers = layers
-            else:
-                verify_panels = panels
         (air / (role + ".air")).write_bytes(model.SerializeToString(deterministic=True))
         result[role] = abi
         print("Prepared AIR", role, flush=True)
     for width in (128, 256, 512):
         model = cls.FromString((air / "target_prefill.air").read_bytes())
-        abi, ops = widen(model, result["target_prefill"], body_layers, verify_panels, pages=width // 64)
+        abi, ops = widen(model, result["target_prefill"], body_layers, panels, pages=width // 64)
         gate = {128: "TargetGateUpPanel", 256: "TargetGateUpQuad", 512: "TargetGateUpStream"}[width]
         require(
             ops[gate] == 32
