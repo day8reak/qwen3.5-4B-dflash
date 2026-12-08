@@ -128,16 +128,7 @@ def compiled_weights(folder, declared):
     return result
 
 
-def rebuild(trial, archived, air, out, env, reuse=None):
-    if reuse:
-        require(
-            reuse.parent == out.parent and reuse != out and reuse.name.startswith("best310p3-"),
-            "expected a previous build under the same runs directory",
-        )
-        prev = read(reuse / "result.json")
-        require(
-            prev["rebuilt"] and prev["reference_plan_sha256"] == LOCK["plan_sha256"], "different prior build"
-        )
+def build_packages(out, env, reuse=None):
     packages = {}
     for gear in ("16", "64", "target"):
         found = reusable_package(reuse, gear, out, Path(env["CANN_ROOT"])) if reuse else None
@@ -151,10 +142,77 @@ def rebuild(trial, archived, air, out, env, reuse=None):
             [sys.executable, "-B", HERE / "operators.py", gear, dest], out, env, "package-" + gear + ".log"
         )
         packages[gear] = str(dest / "opp/vendors/customize")
+    return packages
+
+
+def compile_graph(role, gear, path, *, external, out, env, packages, cls, memo):
+    atc = Path(env["CANN_ROOT"]) / "bin/atc"
+    folder = out / role
+    folder.mkdir()
+    cache = folder / "cache"
+    cache.mkdir()
+    active = dict(
+        env,
+        ASCEND_CUSTOM_OPP_PATH=os.pathsep.join(
+            filter(None, (packages[gear], env.get("ASCEND_CUSTOM_OPP_PATH")))
+        ),
+        ASCEND_CACHE_PATH=str(cache),
+        ASCEND_WORK_PATH=str(folder),
+    )
+    if gear != "target":
+        active.update(draft_tiling_env(folder))
+    if external:
+        model = cls.FromString(path.read_bytes())
+        declared = externalize(model, folder, memo)
+        path = folder / "external.air"
+        path.write_bytes(model.SerializeToString(deterministic=True))
+        del model
+    print("Compiling OM", role, flush=True)
+    prefix = folder / "model"
+    argv = [
+        atc,
+        "--mode=0",
+        "--framework=1",
+        "--model=" + str(path),
+        "--output=" + str(prefix),
+        "--soc_version=Ascend310P3",
+        "--precision_mode=must_keep_origin_dtype",
+        *(["--external_weight=1"] if external else ["--deterministic=0"] if gear != "target" else []),
+    ]
+    execute(argv, folder, active, "atc.log")
+    if gear != "target":
+        schedules = [json.loads(s) for s in (folder / "schedule.jsonl").read_text().splitlines() if s]
+        require(
+            schedules and all(s["route"] == "ATC" and s["selected_block_dim"] == 8 for s in schedules),
+            "unexpected native Draft tiling for " + role,
+        )
+    om = prefix.with_suffix(".om")
+    weights = {}
+    if external:
+        execute(
+            [atc, "--mode=1", "--om=" + str(om), "--json=" + str(folder / "compiled.json")],
+            folder,
+            active,
+            "inspect.log",
+        )
+        weights = compiled_weights(folder, declared)
+    return om, weights
+
+
+def rebuild(trial, archived, air, out, env, reuse=None):
+    if reuse:
+        require(
+            reuse.parent == out.parent and reuse != out and reuse.name.startswith("best310p3-"),
+            "expected a previous build under the same runs directory",
+        )
+        prev = read(reuse / "result.json")
+        require(
+            prev["rebuilt"] and prev["reference_plan_sha256"] == LOCK["plan_sha256"], "different prior build"
+        )
+    packages = build_packages(out, env, reuse)
     base = read(checked(read(checked(trial["sources"]["down"]))["baseline"]))
     cls = model_type(checked(base["baseline"]).parent / "cann-ge.desc")
     lines = archived.read_text().splitlines()
-    atc = Path(env["CANN_ROOT"]) / "bin/atc"
     memo = {}
     for role, gear, source in (
         ("draft", "16", "top16-c16"),
@@ -162,56 +220,21 @@ def rebuild(trial, archived, air, out, env, reuse=None):
         ("target_prefill128", "target", "down-m128"),
         ("target_prefill512", "target", "down-m512"),
     ):
-        folder = out / role
-        folder.mkdir()
-        cache = folder / "cache"
-        cache.mkdir()
-        active = dict(
-            env,
-            ASCEND_CUSTOM_OPP_PATH=packages[gear] + os.pathsep + env["ASCEND_CUSTOM_OPP_PATH"],
-            ASCEND_CACHE_PATH=str(cache),
-            ASCEND_WORK_PATH=str(folder),
+        om, weights = compile_graph(
+            role,
+            gear,
+            air / (source + ".air"),
+            external=gear == "target",
+            out=out,
+            env=env,
+            packages=packages,
+            cls=cls,
+            memo=memo,
         )
-        path = air / (source + ".air")
-        if gear != "target":
-            active.update(draft_tiling_env(folder))
-        if gear == "target":
-            model = cls.FromString(path.read_bytes())
-            declared = externalize(model, folder, memo)
-            path = folder / "external.air"
-            path.write_bytes(model.SerializeToString(deterministic=True))
-            del model
-        print("Compiling OM", role, flush=True)
-        prefix = folder / "model"
-        argv = [
-            atc,
-            "--mode=0",
-            "--framework=1",
-            "--model=" + str(path),
-            "--output=" + str(prefix),
-            "--soc_version=Ascend310P3",
-            "--precision_mode=must_keep_origin_dtype",
-            "--external_weight=1" if gear == "target" else "--deterministic=0",
-        ]
-        execute(argv, folder, active, "atc.log")
-        if gear != "target":
-            schedules = [json.loads(s) for s in (folder / "schedule.jsonl").read_text().splitlines() if s]
-            require(
-                schedules and all(s["route"] == "ATC" and s["selected_block_dim"] == 8 for s in schedules),
-                "unexpected native Draft tiling for " + role,
-            )
-        om = prefix.with_suffix(".om")
         tag = ["static_gear64"] if role == "draft_static64" else ["graph", role]
         (i,) = (i for i, line in enumerate(lines) if shlex.split(line)[: len(tag)] == tag)
         lines[i] = " ".join([*tag, json.dumps(str(om)), sha(om)])
         if gear == "target":
-            execute(
-                [atc, "--mode=1", "--om=" + str(om), "--json=" + str(folder / "compiled.json")],
-                folder,
-                active,
-                "inspect.log",
-            )
-            weights = compiled_weights(folder, declared)
             end = lines.index("end", i)
             first = next(j for j in range(i + 1, end) if lines[j].startswith("W "))
             lines[first:end] = [

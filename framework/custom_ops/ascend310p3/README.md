@@ -9,9 +9,29 @@
 | Target Prefill | 64 行一页，M64/M128/M256/M512 同时驻留，外置权重按 SHA‑256 复用。Gate/Up 采用 Panel、Quad 和 Stream。M128 Down 使用 64 行 × 32 列分块，M512 使用 32 行 × 64 列分块。 |
 | 运行时 | 独立 Prefill Head，16 行 Chunk Verify/commit，九张 OM 共享串行工作区。 |
 
-## 运行
+## 从独立模型输入构建
 
-需要服务器现有的 `draft-head-down-aGuoSJ` 归档及其引用的模型资产。Draft 从 C16/C64 的 W8A8 中间 AIR 重建投影与复排，权重打包和 16 个候选的精确打分均使用同一张 FP16 embedding 表。Target 使用已存 AIR、外置权重与 CANN 算子包。使用 CANN 9.0.0 的 `set_env.sh`、CMake、C++17 及含 NumPy、protobuf 的 Python。默认 Python 为模型工作区的 `envs/gate310p/bin/python`，可用 `DFLASH_PYTHON` 指定等价环境，`CANN_ROOT` 指定工具链。
+`build.sh` 在新的或空的输出目录内生成九张 AIR，编译三个本地算子包、九张 OM 和 C++ runner，再生成 `combined.plan`。Target 输入为原始 W8A8 receiver AIR 包（`air-manifest.json` 和其中引用的权重）。支持已核验的 512-token Chunk-v3 包，也支持具有同一 11 层特征接口、2,048 容量的 Chunk-v4 包。Draft 输入为五层 W8A16 checkpoint 和原始 Target 的共享 embedding。构建可在旧实验目录未挂载时运行。
+
+在已加载接收机基础算子环境的 Bash 中运行。以下路径用本机安装位置替换。
+
+```bash
+export CANN_ROOT=/usr/local/Ascend/cann-9.0.0
+export RECEIVER_AIR_MANIFEST=/path/to/receiver/artifacts/air-manifest.json
+export TARGET_DIR=/path/to/Qwen3.5-4B
+export DRAFT_W8A16_DIR=/path/to/qwen3.5-4b-dflash-w8a16
+export MODEL_PYTHON=/path/to/cpu-python/bin/python
+export DFLASH_PYTHON=/path/to/cann-build-env/bin/python
+bash framework/custom_ops/ascend310p3/build.sh /path/to/new-build --verify
+```
+
+`MODEL_PYTHON` 使用 CPU PyTorch、NumPy、protobuf、safetensors 和 transformers。`DFLASH_PYTHON` 需要 CANN 的 Python 构建依赖、NumPy、protobuf，以及 `protoc` 或 `grpcio-tools`。CANN 环境需提供 ATC、msopgen、CMake 和 C++17 编译器。构建从当前 `ASCEND_CUSTOM_OPP_PATH` 选取 DynamicQuant、CacheUpdate 和量化矩阵乘包，再从 receiver 的公开接口清单定位七输入 GDR 和 ADN。迁移基础算子安装目录时，可设置 `DFLASH_TARGET_OPP_PATH` 为这五个匹配的包根目录，以冒号分隔。
+
+`BUILT_310P3` 给出新计划路径。计划使用本次编译的九张 OM，并按内容指纹绑定外置权重。运行时请保留构建目录以及 receiver 模型包。`--verify` 会从仓库的 20 题和 Target tokenizer 重新生成输入，在设备 0 核对 60 次输出、停止原因、完整轨迹和 897-token 前缀。只做构建时可省略该参数。
+
+## 复验已归档的组合方案
+
+下列 `verify.sh` 命令需要服务器现有的 `draft-head-down-aGuoSJ` 归档及其引用的模型资产。Draft 从 C16/C64 的 W8A8 中间 AIR 重建投影与复排，权重打包和 16 个候选的精确打分均使用同一张 FP16 embedding 表。Target 使用已存 AIR、外置权重与 CANN 算子包。使用 CANN 9.0.0 的 `set_env.sh`、CMake、C++17 及含 NumPy、protobuf 的 Python。默认 Python 为模型工作区的 `envs/gate310p/bin/python`，可用 `DFLASH_PYTHON` 指定等价环境，`CANN_ROOT` 指定工具链。
 
 ```bash
 archive="$DFLASH_RUN_ROOT/runs/draft-head-down-aGuoSJ"

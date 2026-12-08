@@ -146,6 +146,11 @@ def verify(archive, out, state, rebuild_models, reuse=None):
         from rebuild import rebuild
 
         plan = rebuild(trial, plan, air, out, env, reuse)
+    runner = build_runner(out, env)
+    verify_plan(runner, plan, batch, out, env, state)
+
+
+def build_runner(out, env):
     build = out / "build"
     subprocess.run(
         [
@@ -166,7 +171,10 @@ def verify(archive, out, state, rebuild_models, reuse=None):
         check=True,
         env=env,
     )
-    runner = build / "qwen35_dflash_acl_runner"
+    return build / "qwen35_dflash_acl_runner"
+
+
+def verify_plan(runner, plan, batch, out, env, state):
     state["runner_sha256"] = sha(runner)
     idx = out / "combined.json"
     log = out / "combined.log"
