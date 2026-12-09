@@ -96,7 +96,7 @@ Q35_RESULT="$Q35_BUILD"
 
 ## 5. 怎样判断结果
 
-以下数字来自设备运行 `q35-pr-metrics-CCnaFW`。输入固定为 8 道短题、12 道长题，thinking 开启，每题预热 1 次、测量 3 次，最多生成 128 个 token，每轮至多提议 15 个。ordinary 复用历史 `gdr-lengths-w55diia2` 同题报告，未重新计时。
+以下数字来自Top-16 Draft Head 与优化 Target Down 组合的真机验收。输入固定为 8 道短题、12 道长题，thinking 开启，每题预热 1 次、测量 3 次，最多生成 128 个 token，每轮至多提议 15 个。ordinary 复用同题普通解码的历史测量，未重新计时。
 
 | 指标 | 已验收结果 | 怎么解读 |
 |---|---:|---|

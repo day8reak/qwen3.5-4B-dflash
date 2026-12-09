@@ -49,10 +49,10 @@ python3 -B framework/custom_ops/ascend310p3/verify.py "$VERIFIED_DIR" --report-o
 
 ## 复验已归档的组合方案
 
-下列 `verify.sh` 命令需要服务器现有的 `draft-head-down-aGuoSJ` 归档及其引用的模型资产。Draft 从 C16/C64 的 W8A8 中间 AIR 重建投影与复排，权重打包和 16 个候选的精确打分均使用同一张 FP16 embedding 表。Target 使用已存 AIR、外置权重与 CANN 算子包。使用 CANN 9.0.0 的 `set_env.sh`、CMake、C++17 及含 NumPy、protobuf 的 Python。默认 Python 为模型工作区的 `envs/gate310p/bin/python`，可用 `DFLASH_PYTHON` 指定等价环境，`CANN_ROOT` 指定工具链。
+下列 `verify.sh` 命令需要已有的组合验收归档及其引用的模型资产；首次部署请使用上面的独立构建入口。Draft 从 C16/C64 的 W8A8 中间 AIR 重建投影与复排，权重打包和 16 个候选的精确打分均使用同一张 FP16 embedding 表。Target 使用已存 AIR、外置权重与 CANN 算子包。使用 CANN 9.0.0 的 `set_env.sh`、CMake、C++17 及含 NumPy、protobuf 的 Python。默认 Python 为模型工作区的 `envs/gate310p/bin/python`，可用 `DFLASH_PYTHON` 指定等价环境，`CANN_ROOT` 指定工具链。
 
 ```bash
-archive="$DFLASH_RUN_ROOT/runs/draft-head-down-aGuoSJ"
+archive=/path/to/existing/combined-verification-archive
 bash framework/custom_ops/ascend310p3/verify.sh "$archive"
 ```
 
