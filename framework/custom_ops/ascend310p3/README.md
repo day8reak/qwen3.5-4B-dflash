@@ -1,6 +1,6 @@
 # 310P3 构建与验证
 
-本目录是 310P3、CANN 9.0.0 和逻辑容量 2,048 的已测配置。上游框架基线为 `9018673`，实验源码固定在 [8f06ff1](https://github.com/SuperFCZ/qwen3.5-4B-dflash/commit/8f06ff19461dc776e68561cc648c8cd946d4110b)。`release.json` 保存组合 plan、九张 OM、Draft 内核源码、20 题输入、期望输出轨迹和前缀状态的 SHA‑256。
+本目录是 310P3、CANN 9.0.0 和逻辑容量 2,048 的已测配置。上游框架基线为 `9018673`。`release.json` 保存组合 plan、九张 OM、Draft 内核源码、20 题输入、期望输出轨迹和前缀状态的 SHA‑256。
 
 | 模块 | 采用的实现 |
 |---|---|
@@ -8,6 +8,8 @@
 | Draft Head | 15 行补齐到 M16，按输出通道量化权重，使用四段 native B 布局。全词表 W8A8 取 Top‑16，读取原 FP16 embedding 对候选做 FP32 累加，分数舍入 FP16，并列取较小 token ID。 |
 | Target Prefill | 64 行一页，M64/M128/M256/M512 同时驻留。Gate/Up 采用 Panel、Quad 和 Stream，四档共用同一组 128 列分块的 INT8 权重，外置权重按 SHA‑256 复用。M128 Down 使用 64 行 × 32 列分块，M512 使用 32 行 × 64 列分块。 |
 | 运行时 | 独立 Prefill Head，16 行 Chunk Verify/commit，九张 OM 共享串行工作区。 |
+
+首次部署与复测见[项目交接](../../../docs/HANDOFF_310P3.md)，实测指标与方案取舍见[性能总结](../../../docs/PERFORMANCE_SUMMARY_310P3.md)。开发时可分别使用[算子开发 skill](../../../.agents/skills/ascend310p3-custom-op/SKILL.md)和[整网性能优化 skill](../../../.agents/skills/dflash-310p3-perf/SKILL.md)。
 
 ## 从独立模型输入构建
 
