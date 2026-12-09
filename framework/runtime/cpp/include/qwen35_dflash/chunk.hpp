@@ -25,6 +25,7 @@ struct ChunkGraph {
   std::vector<TensorSpec> inputs, outputs;
   struct Constant { std::filesystem::path path; std::string sha256; std::size_t bytes; };
   std::map<std::string, Constant> constants;
+  std::map<std::string, Constant> external_weights;
 };
 struct ChunkPlan {
   std::string abi = "qwen35-dflash-chunk-v4";
@@ -32,6 +33,7 @@ struct ChunkPlan {
   std::size_t capacity = 0;
   std::int64_t vocabulary = 0;
   std::map<std::string, ChunkGraph> graphs;
+  bool all_prefills_resident = false;
 };
 ChunkPlan ReadChunkPlan(const std::filesystem::path& path,
                         const std::string& mode = "paired");
@@ -43,6 +45,12 @@ class ChunkExecutor : public GraphExecutor {
   virtual std::string abi_id() const { return "qwen35-dflash-chunk-v4"; }
   virtual std::string draft_prefill_policy() const { return "single_draft16_64_gears"; }
   virtual std::size_t om_count() const { return 4; }
+  virtual std::size_t resident_om_count() const { return om_count(); }
+  virtual bool has_context_only_prefill() const { return false; }
+  virtual bool has_separate_prefill_head() const { return false; }
+  virtual bool has_target_prefill128() const { return false; }
+  virtual bool has_target_prefill256() const { return false; }
+  virtual bool has_target_prefill512() const { return false; }
   std::size_t draft_width() const noexcept override { return 15; }
   const GraphOutputs& Execute(const std::vector<std::int64_t>&,
                               std::int64_t) override;
@@ -68,15 +76,22 @@ GenerationMeasurement GenerateChunk(ChunkExecutor&,
 
 class AclChunkExecutor final : public ChunkExecutor {
  public:
+  enum class WorkspacePages { kPlanDefault, kHugeFirst, kNormalOnly };
   explicit AclChunkExecutor(const std::filesystem::path& plan,
                             int device_id = 0,
                             const std::string& mode = "paired",
                             bool share_workspace = true);
+  AclChunkExecutor(const std::filesystem::path& plan, int device_id,
+                   const std::string& mode, bool share_workspace, WorkspacePages pages,
+                   const std::vector<std::size_t>& batch_lengths = {});
   ~AclChunkExecutor() override;
   void Close();
   void UnloadModels();
   void LoadMode(const std::string& mode);
   void Synchronize();
+  void SamplePromptMemory(const std::string& prompt) const;
+  void StartDraftHeadCapture(const std::filesystem::path& directory);
+  std::string CheckPrefillPrefix(const std::vector<std::int64_t>& ids, std::int64_t pad);
   // Diagnostic only: snapshot OM inputs before a Draft capture window.
   std::map<std::string, std::string> DraftInputHashes(std::int64_t anchor,
                                                     std::size_t proposal_count);
@@ -91,6 +106,12 @@ class AclChunkExecutor final : public ChunkExecutor {
   std::string abi_id() const override;
   std::string draft_prefill_policy() const override;
   std::size_t om_count() const override;
+  std::size_t resident_om_count() const override;
+  bool has_context_only_prefill() const override;
+  bool has_separate_prefill_head() const override;
+  bool has_target_prefill128() const override;
+  bool has_target_prefill256() const override;
+  bool has_target_prefill512() const override;
   std::int64_t vocabulary_size() const noexcept override;
   void Reset(std::int64_t) override;
   void Abort() noexcept override;

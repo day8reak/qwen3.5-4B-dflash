@@ -161,6 +161,11 @@ std::string Sha256(std::string_view value) {
 }
 
 std::string Sha256File(const std::filesystem::path& path) {
+  return Sha256FileBlocks(path, {});
+}
+
+std::string Sha256FileBlocks(const std::filesystem::path& path,
+                             const std::function<void(std::string_view)>& consume) {
   std::ifstream stream(path, std::ios::binary);
   if (!stream) {
     throw std::runtime_error("cannot open file for SHA-256: " + path.string());
@@ -174,6 +179,7 @@ std::string Sha256File(const std::filesystem::path& path) {
       state.Update(
           reinterpret_cast<const std::uint8_t*>(buffer.data()),
           static_cast<std::size_t>(count));
+      if (consume) consume(std::string_view(buffer.data(), static_cast<std::size_t>(count)));
     }
   }
   if (!stream.eof()) {

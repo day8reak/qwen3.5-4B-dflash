@@ -46,6 +46,56 @@ void ValidateVerifyDiscardOutputs(const ChunkGraph& graph, bool mtp) {
             "verify discard output name/order/dtype/shape differs from raw FP32 state");
   }
 }
+void ValidateContextPrefill(const ChunkGraph& context, const ChunkGraph& draft) {
+  const auto same = [](const TensorSpec& a, const TensorSpec& b) {
+    return a.name == b.name && a.dtype == b.dtype && a.shape == b.shape;
+  };
+  const bool capture = !draft.outputs.empty() && draft.outputs.back().name == "draft_head_hidden";
+  if (capture) {
+    const auto& h = draft.outputs.back();
+    Require(h.dtype == "float16" && h.shape.size() == 2 && h.shape[0] == 15 && h.shape[1] > 0,
+            "invalid diagnostic Draft Head output");
+  }
+  const auto public_outputs = draft.outputs.size() - static_cast<std::size_t>(capture);
+  Require(!draft.static_model64.empty() && draft.inputs.size() >= 7 &&
+              draft.inputs.size() == public_outputs + 4 &&
+              draft.inputs[0].name == "features" && draft.inputs[0].shape.size() == 3 &&
+              draft.inputs[0].shape[1] == 64 && draft.inputs[1].name == "start_position" &&
+              draft.inputs[2].name == "valid_rows" && draft.inputs[3].name == "anchor" &&
+              draft.inputs[4].name == "proposal_count" && draft.outputs[0].name == "draft_top1",
+          "context-only Prefill needs the static Draft feature, controls and KV ABI");
+  Require(context.inputs.size() == draft.inputs.size() - 2 &&
+              context.outputs.size() == public_outputs - 1 &&
+              std::equal(context.inputs.begin(), context.inputs.begin() + 3, draft.inputs.begin(), same) &&
+              std::equal(context.inputs.begin() + 3, context.inputs.end(), draft.inputs.begin() + 5, same) &&
+              std::equal(context.outputs.begin(), context.outputs.end(), draft.outputs.begin() + 1, same) &&
+              std::equal(context.outputs.begin(), context.outputs.end(), context.inputs.begin() + 3, same),
+          "context-only Prefill feature or ordered KV ports differ from the full Draft");
+}
+
+void ValidateWidePrefill(const ChunkGraph& normal, const ChunkGraph& wide, std::size_t pages) {
+  Require(normal.inputs.size() == wide.inputs.size() && normal.outputs.size() >= 2 &&
+              wide.outputs.size() == normal.outputs.size() + pages - 1 &&
+              normal.inputs.front().name == "input_ids" &&
+              normal.inputs.front().shape == std::vector<std::int64_t>{1, 64} &&
+              normal.outputs[1].name == "features" && normal.outputs[1].dtype == "float16" &&
+              normal.outputs[1].shape.size() == 3 && normal.outputs[1].shape[1] == 64,
+          "invalid wide Prefill interface");
+  const auto same = [](const TensorSpec& a, const TensorSpec& b) {
+    return a.name == b.name && a.dtype == b.dtype && a.shape == b.shape;
+  };
+  auto ids = normal.inputs.front();
+  ids.shape[1] = 64 * pages;
+  for (std::size_t p = 1; p < pages; ++p) {
+    auto feature = normal.outputs[1];
+    feature.name = "features_next" + std::to_string(64 * p);
+    Require(same(feature, wide.outputs[normal.outputs.size() + p - 1]), "incorrect Prefill feature page ABI");
+  }
+  Require(same(ids, wide.inputs.front()) &&
+              std::equal(normal.inputs.begin() + 1, normal.inputs.end(), wide.inputs.begin() + 1, same) &&
+              std::equal(normal.outputs.begin(), normal.outputs.end(), wide.outputs.begin(), same),
+          "wide Prefill controls or states differ from M64");
+}
 }  // namespace
 
 bool IsVerifyDiscardState(const std::string& name) {
@@ -89,8 +139,16 @@ ChunkPlan ReadChunkPlan(const std::filesystem::path& path,
                                                result.draft_policy == "static_draft16_64_oms"),
           "chunk plan needs single_draft16_64_gears; regenerate the plan with current AIR/OM and runner");
   const std::set<std::string> roles{"target_prefill", "target_decode",
-                                    "target_verify", "draft"};
-  while (input >> word && word == "graph") {
+                                    "target_verify", "draft", "draft_context64", "target_prefill_head", "target_prefill128",
+                                    "target_prefill256", "target_prefill512"};
+  Require(static_cast<bool>(input >> word), "truncated chunk plan");
+  if (word == "prefill_residency") {
+    std::string policy;
+    Require(static_cast<bool>(input >> policy >> word) && (policy == "all" || policy == "used"),
+            "invalid Prefill residency policy");
+    result.all_prefills_resident = policy == "all";
+  }
+  while (word == "graph") {
     ChunkGraph graph;
     std::string filename;
     Require(static_cast<bool>(input >> graph.name >> std::quoted(filename) >>
@@ -101,12 +159,27 @@ ChunkPlan ReadChunkPlan(const std::filesystem::path& path,
     graph.model = filename;
     if (!(mode == "dflash" && graph.name == "target_decode") &&
         !(mode == "ordinary" &&
-          (graph.name == "target_verify" || graph.name == "draft"))) {
+          (graph.name == "target_verify" || graph.name == "draft" || graph.name == "draft_context64"))) {
       Require(Sha256File(graph.model) == graph.sha256,
               "chunk OM SHA-256 mismatch: " + graph.name);
     }
     std::set<std::string> inputs, outputs;
-    while (input >> word && (word == "I" || word == "O" || word == "C" || word == "static_gear64")) {
+    while (input >> word && (word == "I" || word == "O" || word == "C" || word == "W" || word == "static_gear64")) {
+      if (word == "W") {
+        std::string basename, payload, sha;
+        std::size_t bytes = 0;
+        Require(static_cast<bool>(input >> std::quoted(basename) >> std::quoted(payload) >> sha >> bytes),
+                "truncated external Prefill weight");
+        Require((graph.name == "target_prefill" || graph.name == "target_prefill128" ||
+                 graph.name == "target_prefill256" || graph.name == "target_prefill512") &&
+                    !basename.empty() && std::filesystem::path(basename).filename() == basename &&
+                    basename != "." && basename != ".." && std::filesystem::path(payload).is_absolute() &&
+                    bytes > 0 && bytes <= (1ULL << 40) && sha.size() == 64 &&
+                    sha.find_first_not_of("0123456789abcdef") == std::string::npos &&
+                    !graph.external_weights.count(basename), "invalid external Prefill weight: " + basename);
+        graph.external_weights.emplace(basename, ChunkGraph::Constant{payload, sha, bytes});
+        continue;
+      }
       if (word == "static_gear64") {
         std::string alternate;
         Require(graph.name == "draft" && graph.static_model64.empty() &&
@@ -172,6 +245,7 @@ ChunkPlan ReadChunkPlan(const std::filesystem::path& path,
       validate_recurrent(graph.outputs);
     }
     result.graphs.emplace(graph.name, std::move(graph));
+    Require(static_cast<bool>(input >> word), "missing chunk plan terminator");
   }
   Require(word == "done" && result.graphs.count("target_prefill") &&
               result.graphs.count("target_verify") &&
@@ -179,6 +253,33 @@ ChunkPlan ReadChunkPlan(const std::filesystem::path& path,
           "chunk plan needs prefill, verify and one draft; regenerate AIR/OM in a new bundle directory");
   Require(mode == "dflash" || result.graphs.count("target_decode"),
           "ordinary/paired execution requires target_decode");
+  if (result.graphs.count("draft_context64"))
+    ValidateContextPrefill(result.graphs.at("draft_context64"), result.graphs.at("draft"));
+  if (result.graphs.count("target_prefill128")) {
+    Require(result.graphs.count("draft_context64") && result.graphs.count("target_prefill_head"),
+            "two-page Prefill requires the cache-only Draft and separate vocabulary Head");
+    ValidateWidePrefill(result.graphs.at("target_prefill"), result.graphs.at("target_prefill128"), 2);
+  }
+  if (result.graphs.count("target_prefill256")) {
+    Require(result.graphs.count("target_prefill128"), "four-page Prefill requires the M128 tail gear");
+    ValidateWidePrefill(result.graphs.at("target_prefill"), result.graphs.at("target_prefill256"), 4);
+  }
+  if (result.graphs.count("target_prefill512")) {
+    Require(result.graphs.count("target_prefill256"), "eight-page Prefill requires the M256 tail gear");
+    ValidateWidePrefill(result.graphs.at("target_prefill"), result.graphs.at("target_prefill512"), 8);
+  }
+  const auto& first = result.graphs.at("target_prefill").outputs.front();
+  const bool split = result.graphs.count("target_prefill_head") != 0;
+  Require((first.name == "prefill_head_input") == split, "incomplete split Target Prefill plan");
+  if (split) {
+    const auto& head = result.graphs.at("target_prefill_head");
+    Require(first.dtype == "float16" && first.shape.size() == 3 && first.shape[0] == 1 && first.shape[1] == 1 &&
+                head.inputs.size() == 1 && head.inputs[0].name == first.name && head.inputs[0].dtype == first.dtype &&
+                head.inputs[0].shape == first.shape && head.outputs.size() == 1 &&
+                head.outputs[0].name == "target_top1" && head.outputs[0].dtype == "int64" &&
+                head.outputs[0].shape == std::vector<std::int64_t>{1, 1},
+            "invalid Target Prefill Head handoff or Top1 ABI");
+  }
   Require(!(input >> word), "unexpected data after chunk plan");
   return result;
 }

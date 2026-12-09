@@ -430,7 +430,25 @@ std::string ProfileChunk(AclChunkExecutor& executor,
     const auto graph = stage == "draft" ? "draft" : "target_" + stage;
     const std::size_t expected =
         stage == "prefill" ? (prompt.size() + 63) / 64 : 1;
-    Require(captured.size() == 1 && captured[graph] == expected,
+    std::map<std::string, std::size_t> expected_calls{{graph, expected}};
+    const bool wide = stage == "prefill" && executor.has_target_prefill128();
+    if (wide) {
+      expected_calls.clear();
+      auto pages = expected;
+      if (executor.has_target_prefill512()) {
+        if (pages / 8) expected_calls["target_prefill512"] = pages / 8;
+        pages %= 8;
+      }
+      if (executor.has_target_prefill256()) {
+        if (pages / 4) expected_calls["target_prefill256"] = pages / 4;
+        pages %= 4;
+      }
+      if (pages / 2) expected_calls["target_prefill128"] = pages / 2;
+      if (pages % 2) expected_calls[graph] = 1;
+    }
+    const bool split_prefill = stage == "prefill" && executor.has_separate_prefill_head();
+    if (split_prefill) expected_calls["target_prefill_head"] = 1;
+    Require(captured == expected_calls,
             "capture executed unexpected OM calls");
     std::ostringstream report;
     report << std::setprecision(17)
@@ -446,8 +464,16 @@ std::string ProfileChunk(AclChunkExecutor& executor,
            << ",\"target_verify\":" << (stage == "verify");
     if (p.mode == "ordinary")
       report << ",\"target_decode\":" << (stage == "decode");
-    report << "},\"captured_graph_calls\":{" << Quote(graph) << ':' << expected
-           << "},\"stage_scope\":" << Quote(Scope(stage))
+    report << '}';
+    if (split_prefill) report << ",\"split_target_prefill_head\":true";
+    report << ",\"captured_graph_calls\":{";
+    bool comma = false;
+    for (const auto& item : expected_calls) {
+      if (comma) report << ',';
+      report << Quote(item.first) << ':' << item.second;
+      comma = true;
+    }
+    report << "},\"stage_scope\":" << Quote(wide ? "one complete Target Prefill with wide-page dispatch and final Head" : Scope(stage))
            << ",\"warmup_iterations\":" << p.warmup
            << ",\"proposal_count\":" << ((stage == "draft" || stage == "verify") ? proposal_count : 0)
            << ",\"warmup_output_match\":" << (p.warmup ? "true" : "null")

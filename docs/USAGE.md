@@ -154,3 +154,18 @@ PY
 
 可选 `prefill decode draft draft_w4a16 draft_w8a16 verify_chunk verify_mtp`；
 `draft` 表示 FP16。各项顺序采集，profiler 时延与无 profiler 的生成时延分开报告。
+
+使用可选四档 Prefill 时，C++ 的 `captured_graph_calls` 分别记录实际运行的 M64/M128/M256/M512 图，独立的 Prefill Head 计一次。模型和设备要求见 [310P3 构建与验证](../framework/custom_ops/ascend310p3/README.md)。
+
+普通 Python 路径的 prefill 和 decode 可以在已加载配置的终端一起采集。
+
+```bash
+# 只采 decode 时，设 PROFILE_STAGE=decode，并把下面的 all 改为 "$PROFILE_STAGE"。
+"$REPO_ROOT/tools/run_msprof.sh" \
+  --label python-ordinary-all --output-dir "$AI_RUN_DIR/msprof/ordinary-all" \
+  --python "$MODEL_PYTHON" --msprof-bin "$MSPROF_BIN" \
+  --profile-backend python --profile-mode ordinary --profile-stage all \
+  --profile-warmup 1 --aic-metrics PipeUtilization \
+  -- "$MODEL_PYTHON" -B -m models.dflash_v1.run_npu \
+    "${NPU_ARGS[@]}" "${QUANT_ARGS[@]}"
+```

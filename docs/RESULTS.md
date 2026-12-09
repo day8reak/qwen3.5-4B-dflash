@@ -35,8 +35,7 @@ DFlash 使用 Chunk Verify，thinking 开启，每轮最多提出 15 个候选�
 | 原版，无 DFlash（NZ 对照） | 1 / 3 | — | — | 24.67 | 1.00× | — | — |
 | W8A16 离线 NZ | 1 / 3 | 21.03% | 3.93 | 29.16 | 1.39× | 47.89 | 51.17 |
 
-前三种 Draft 来源 `gdr-lengths-waw8h36d`，加速比按已记录 Decode 阶段重算；
-离线 NZ 来源 `w8-nz-full-tsUMDuhH/gdr-lengths-mjhazgip`。
+前三种 Draft 共用一组历史对照，加速比按已记录的 Decode 阶段耗时重算。离线 NZ 单独测量。
 跨运行的预热、重复次数不同，速度变化作为观测对比，不作配对实验结论。
 
 四种 Draft 均完成 20/20 条输入，每条每模式均生成 128 token。
@@ -114,7 +113,7 @@ Target 内部单层 **GDR Chunk kernel** 的时延为 **N/A（当前材料未提
 
 ### FP16 Draft：20 条逐题结果
 
-来源 `gdr-lengths-isajibrf`，每条每模式 0 次预热、1 次测量；20/20 条完成，均生成 128 token。
+每条每模式 0 次预热、1 次测量；20/20 条完成，均生成 128 token。
 该逐题报告与前面的三 Draft 对照运行分开记录。总接受 `1906 / 9149`，接受率 20.83%，
 Decode 加速比 1.92×；ordinary / DFlash Decode 均值为 4427.42 / 2303.58 ms。
 
@@ -147,7 +146,7 @@ DFlash Target Prefill **75.60 ms**、FP16 Draft **20.13 ms**、Verify **51.21 ms
 
 ### W8A16 离线 NZ：20 条逐题结果
 
-来源 `w8-nz-full-tsUMDuhH/gdr-lengths-mjhazgip`，每条每模式 1 次预热、3 次测量；
+每条每模式 1 次预热、3 次测量；
 20/20 条完成，总接受 `5718 / 27192`。接受计数汇总三次测量，阶段时延为每次生成均值。
 
 | Prompt | 输入 token | accepted / proposed | 接受率 | token/轮 | DFlash gen tok/s | ordinary Decode ms | DFlash Decode ms | Decode 加速比 |
@@ -178,7 +177,7 @@ W4A16 的已有数据为前述汇总、分组和阶段/OM 时延；当前材料�
 
 ## FP16 Draft 数据集：512 token
 
-来源 `gdr-lengths-x2l5aydx`；0 次预热、1 次测量，2563/2563 条问题完成。
+0 次预热、1 次测量，2563/2563 条问题完成。
 
 | 数据集 | 测量 / 选中 | accepted / proposed | 接受率 | token/轮 | ordinary gen tok/s | DFlash gen tok/s | Decode 加速比 |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -214,16 +213,3 @@ W4A16 的已有数据为前述汇总、分组和阶段/OM 时延；当前材料�
 | mbpp.jsonl | 73.99 / 73.99 | 34.85 / 17739.91 | 74.45 / 74.45 | 19.79 / 2414.18 | 51.33 / 6261.54 |
 | mtbench.jsonl | 74.82 / 127.20 | 34.84 / 17805.22 | 75.23 / 127.89 | 19.80 / 2446.29 | 51.32 / 6306.30 |
 | 全部 | 74.80 / 117.84 | 34.85 / 17775.07 | 75.17 / 118.42 | 19.80 / 2036.55 | 51.35 / 5250.75 |
-
-## 原始报告索引
-
-路径均相对接收机运行根目录；文档为已有报告摘录，未在本地重跑设备测试。
-
-| 测量 | summary.json 所在目录 |
-|---|---|
-| FP16 / W4A16 / W8A16 runtime，20 条对照 | `gdr-lengths-waw8h36d/` |
-| FP16，20 条逐题 | `gdr-lengths-isajibrf/fp16/` |
-| W8A16 离线 NZ，20 条 | `w8-nz-full-tsUMDuhH/gdr-lengths-mjhazgip/` |
-| FP16，5 个数据集 | `gdr-lengths-x2l5aydx/` |
-
-各 Draft 子目录的 `cases.csv` 保留逐题数据；prompt-suite 的 `generations.txt` 保留生成文本。

@@ -9,6 +9,19 @@ extern "C" {
 
 typedef int aclError;
 static const aclError ACL_SUCCESS = 0;
+static const aclError ACL_ERROR_INVALID_PARAM = 100000;
+#define ACL_MDL_LOAD_FROM_FILE_WITH_MEM 2
+#define ACL_MDL_LOAD_FROM_FILE 1
+typedef enum aclmdlConfigAttr {
+  ACL_MDL_LOAD_TYPE_SIZET = 1, ACL_MDL_PATH_PTR = 2,
+  ACL_MDL_WORKSPACE_ADDR_PTR = 7, ACL_MDL_WORKSPACE_SIZET = 8,
+} aclmdlConfigAttr;
+typedef struct aclmdlConfigHandle aclmdlConfigHandle;
+aclmdlConfigHandle* aclmdlCreateConfigHandle();
+aclError aclmdlDestroyConfigHandle(aclmdlConfigHandle*);
+aclError aclmdlSetConfigOpt(aclmdlConfigHandle*, aclmdlConfigAttr, const void*, std::size_t);
+aclError aclmdlSetExternalWeightAddress(aclmdlConfigHandle*, const char*, void*, std::size_t);
+aclError aclmdlLoadWithConfig(const aclmdlConfigHandle*, std::uint32_t*);
 #define ACL_DYNAMIC_TENSOR_NAME "ascend_mbatch_shape_data"
 
 typedef enum aclDataType {
@@ -69,6 +82,8 @@ aclError aclrtSetCurrentContext(aclrtContext context);
 aclError aclrtCreateStream(aclrtStream* stream);
 aclError aclrtDestroyStream(aclrtStream stream);
 aclError aclrtSynchronizeStream(aclrtStream stream);
+const char* aclGetRecentErrMsg();
+aclError aclrtMemset(void*, std::size_t, std::int32_t, std::size_t);
 aclError aclrtMemsetAsync(void*, std::size_t, std::int32_t, std::size_t, aclrtStream);
 aclError aclUpdateDataBuffer(aclDataBuffer*, void*, std::size_t);
 aclError aclrtMallocHost(void** host_ptr, std::size_t size);
@@ -99,6 +114,7 @@ aclmdlDesc* aclmdlCreateDesc();
 aclError aclmdlDestroyDesc(aclmdlDesc* description);
 aclError aclmdlGetDesc(aclmdlDesc* description, std::uint32_t model_id);
 aclError aclmdlGetInputIndexByName(const aclmdlDesc*, const char*, std::size_t*);
+const char* aclmdlGetInputNameByIndex(const aclmdlDesc*, std::size_t);
 aclError aclmdlGetInputDynamicGearCount(const aclmdlDesc*, std::size_t, std::size_t*);
 aclError aclmdlGetInputDynamicDims(const aclmdlDesc*, std::size_t, aclmdlIODims*, std::size_t);
 aclError aclmdlSetInputDynamicDims(std::uint32_t, aclmdlDataset*, std::size_t, const aclmdlIODims*);
@@ -131,6 +147,10 @@ aclError aclDestroyDataBuffer(aclDataBuffer* buffer);
 aclError aclmdlAddDatasetBuffer(
     aclmdlDataset* dataset,
     aclDataBuffer* data_buffer);
+std::size_t aclmdlGetDatasetNumBuffers(const aclmdlDataset* dataset);
+aclDataBuffer* aclmdlGetDatasetBuffer(const aclmdlDataset* dataset, std::size_t index);
+void* aclGetDataBufferAddr(const aclDataBuffer* buffer);
+std::size_t aclGetDataBufferSizeV2(const aclDataBuffer* buffer);
 aclError aclmdlExecuteAsync(
     std::uint32_t model_id,
     const aclmdlDataset* input,
